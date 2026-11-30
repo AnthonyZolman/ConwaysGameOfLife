@@ -1,0 +1,6 @@
+Run These
+1. python game_of_life.py --viz -N 32 -k 40 --seed 42 --delay 0.08
+2. python game_of_life.py --save-anim life_demo.gif -N 64 -k 80 --seed 42 --fps 15
+3. python game_of_life.py --save-anim life_numpy.gif --mode numpy -N 128 -k 100
+4. python game_of_life.py --save-anim life_py.gif --mode python -N 64 -k 40
+5. python game_of_life.py --check --mode numpy -N 1024 -k 100 --seed 42
