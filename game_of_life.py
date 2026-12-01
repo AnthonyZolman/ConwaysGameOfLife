@@ -1,13 +1,8 @@
 import argparse
-from email import parser
 import hashlib
 import time
 from concurrent.futures import ProcessPoolExecutor
 import numpy as np
-
-# Globals used by worker processes on POSIX/fork; spawn-safe helpers below
-_WORK_GRID = None
-_WORK_ROWS = None
 
 
 def checksum_grid(grid: np.ndarray) -> int:
@@ -80,69 +75,6 @@ def step_numpy(grid: np.ndarray) -> np.ndarray:
 
 
 # --- Step 3: Multiprocessing over row strips ---
-def _init_worker(padded: np.ndarray) -> None:
-    global _WORK_GRID
-    _WORK_GRID = padded
-
-
-def _worker_strip(row_slice: tuple[int, int]) -> tuple[int, int, np.ndarray]:
-    r0, r1 = row_slice
-    # padded has shape (N + 2, N + 2); output rows r0..r1 correspond to padded[r0+1 : r1+1]
-    p = _WORK_GRID
-    cur = p[r0 + 1 : r1 + 1, 1:-1]
-    neighbors = (
-        p[r0 : r1, :-2]     + p[r0 : r1, 1:-1]     + p[r0 : r1, 2:]
-        + p[r0 + 1 : r1 + 1, :-2]                  + p[r0 + 1 : r1 + 1, 2:]
-        + p[r0 + 2 : r1 + 2, :-2] + p[r0 + 2 : r1 + 2, 1:-1] + p[r0 + 2 : r1 + 2, 2:]
-    )
-    out = ((neighbors == 3) | ((cur == 1) & (neighbors == 2))).astype(np.uint8)
-    return r0, r1, out
-
-
-def run_multiprocessing(initial: np.ndarray, steps: int, workers: int) -> tuple[np.ndarray, float]:
-    n = initial.shape[0]
-    grid = initial.copy()
-    # Split rows into balanced chunks
-    edges = np.linspace(0, n, workers + 1, dtype=int)
-    chunks = [(int(edges[i]), int(edges[i + 1])) for i in range(workers) if edges[i + 1] > edges[i]]
-
-    t0 = time.perf_counter()
-    with ProcessPoolExecutor(max_workers=len(chunks), initializer=_init_worker, initargs=(np.pad(grid, 1, mode="wrap"),)) as pool:
-        for _ in range(steps):
-            next_grid = np.empty_like(grid)
-            for r0, r1, strip in pool.map(_worker_strip, chunks):
-                next_grid[r0:r1, :] = strip
-            grid = next_grid
-            if _ + 1 < steps:
-                # Re-initialize padded view for next generation
-                pool._adjust_process_count()
-                for proc in pool._processes.values():
-                    pass
-    elapsed = time.perf_counter() - t0
-    return grid, elapsed
-
-
-def run_mp_clean(initial: np.ndarray, steps: int, workers: int) -> tuple[np.ndarray, float]:
-    """Clean per-generation pool mapping over row strips with accurate wall timing."""
-    n = initial.shape[0]
-    grid = initial.copy()
-    edges = np.linspace(0, n, workers + 1, dtype=int)
-    chunks = [(int(edges[i]), int(edges[i + 1])) for i in range(workers) if edges[i + 1] > edges[i]]
-
-    t0 = time.perf_counter()
-    with ProcessPoolExecutor(max_workers=len(chunks)) as pool:
-        for _ in range(steps):
-            padded = np.pad(grid, pad_width=1, mode="wrap")
-            # Pass padded slice per chunk to avoid relying on fork-only globals
-            tasks = [(padded[r0 : r1 + 2, :], r0, r1) for (r0, r1) in chunks]
-            next_grid = np.empty_like(grid)
-            for r0, r1, strip in pool.map(_worker_subgrid, tasks):
-                next_grid[r0:r1, :] = strip
-            grid = next_grid
-    elapsed = time.perf_counter() - t0
-    return grid, elapsed
-
-
 def _worker_subgrid(args: tuple[np.ndarray, int, int]) -> tuple[int, int, np.ndarray]:
     sub_pad, r0, r1 = args
     cur = sub_pad[1:-1, 1:-1]
@@ -153,6 +85,70 @@ def _worker_subgrid(args: tuple[np.ndarray, int, int]) -> tuple[int, int, np.nda
     )
     out = ((neighbors == 3) | ((cur == 1) & (neighbors == 2))).astype(np.uint8)
     return r0, r1, out
+
+
+def run_multiprocessing(initial: np.ndarray, steps: int, workers: int) -> tuple[np.ndarray, float]:
+    """Run row-strip worker pool across steps and return (final_grid, elapsed_seconds)."""
+    n = initial.shape[0]
+    grid = initial.copy()
+    edges = np.linspace(0, n, workers + 1, dtype=int)
+    chunks = [(int(edges[i]), int(edges[i + 1])) for i in range(workers) if edges[i + 1] > edges[i]]
+
+    t0 = time.perf_counter()
+    with ProcessPoolExecutor(max_workers=len(chunks)) as pool:
+        for _ in range(steps):
+            padded = np.pad(grid, pad_width=1, mode="wrap")
+            tasks = [(padded[r0 : r1 + 2, :], r0, r1) for (r0, r1) in chunks]
+            next_grid = np.empty_like(grid)
+            for r0, r1, strip in pool.map(_worker_subgrid, tasks):
+                next_grid[r0:r1, :] = strip
+            grid = next_grid
+    elapsed = time.perf_counter() - t0
+    return grid, elapsed
+
+
+# --- Visualization helpers (kept separate from benchmark timing) ---
+def print_ascii(grid: np.ndarray, step_idx: int) -> None:
+    """Print a compact ASCII frame to the terminal."""
+    rows, cols = grid.shape
+    lines = [f"--- Step {step_idx} ---"]
+    for r in range(rows):
+        lines.append("".join("#" if grid[r, c] else "." for c in range(cols)))
+    print("\n".join(lines), flush=True)
+
+
+def save_animation(
+    initial: np.ndarray,
+    steps: int,
+    mode: str,
+    out_path: str = "life.gif",
+    fps: int = 12,
+) -> None:
+    """Render steps to a GIF using Matplotlib (keep out of benchmark timing)."""
+    import matplotlib.pyplot as plt
+    from matplotlib.animation import FuncAnimation, PillowWriter
+
+    step_fn = step_python if mode == "python" else step_numpy
+    frames = [initial.copy()]
+    cur = initial.copy()
+    for _ in range(steps):
+        cur = step_fn(cur)
+        frames.append(cur.copy())
+
+    fig, ax = plt.subplots(figsize=(5, 5))
+    ax.axis("off")
+    img = ax.imshow(frames[0], cmap="binary", interpolation="nearest")
+    title = ax.set_title(f"Step 0 / {steps}")
+
+    def update(frame_idx: int):
+        img.set_data(frames[frame_idx])
+        title.set_text(f"Step {frame_idx} / {steps}")
+        return [img, title]
+
+    anim = FuncAnimation(fig, update, frames=len(frames), interval=1000 // fps, blit=True)
+    anim.save(out_path, writer=PillowWriter(fps=fps))
+    plt.close(fig)
+    print(f"Saved animation to {out_path}")
 
 
 def benchmark(mode: str, n: int, steps: int, workers: int, seed: int) -> None:
@@ -170,13 +166,13 @@ def benchmark(mode: str, n: int, steps: int, workers: int, seed: int) -> None:
             cur = step_numpy(cur)
         elapsed = time.perf_counter() - t0
     elif mode == "mp":
-        cur, elapsed = run_mp_clean(grid, steps=steps, workers=workers)
+        cur, elapsed = run_multiprocessing(grid, steps=steps, workers=workers)
     else:
         raise ValueError(f"Unknown mode: {mode}")
 
     total_cell_updates = n * n * steps
     cells_per_sec = total_cell_updates / elapsed if elapsed > 0 else float("inf")
-    # 1 byte read + 1 byte written per cell per step (ignoring halo overhead)
+    # 1 byte read + 1 byte written per cell per step (ignoring halo/padding copies)
     gib_moved = (total_cell_updates * 2) / (1024 ** 3)
     gib_per_sec = gib_moved / elapsed if elapsed > 0 else float("inf")
 
@@ -203,13 +199,13 @@ def main() -> None:
 
     if args.check:
         verify_patterns()
-    benchmark(args.mode, args.size, args.steps, args.workers, args.seed)
 
     if args.viz:
         cur = make_seed(args.size, seed=args.seed)
+        step_fn = step_python if args.mode == "python" else step_numpy
         print_ascii(cur, 0)
         for step_idx in range(1, args.steps + 1):
-            cur = step_numpy(cur) if args.mode != "python" else step_python(cur)
+            cur = step_fn(cur)
             time.sleep(args.delay)
             print_ascii(cur, step_idx)
         return
@@ -219,43 +215,7 @@ def main() -> None:
         save_animation(init_grid, steps=args.steps, mode=args.mode, out_path=args.save_anim, fps=args.fps)
         return
 
-def print_ascii(grid: np.ndarray, step_idx: int) -> None:
-    """Print a compact ASCII frame to the terminal."""
-    rows, cols = grid.shape
-    lines = [f"--- Step {step_idx} ---"]
-    for r in range(rows):
-        lines.append("".join("#" if grid[r, c] else "." for c in range(cols)))
-    print("\n".join(lines), flush=True)
-
-
-def save_animation(initial: np.ndarray, steps: int, mode: str, out_path: str = "life.gif", fps: int = 12) -> None:
-    """Render steps to a GIF using Matplotlib (keep out of benchmark timing)."""
-    import matplotlib.pyplot as plt
-    from matplotlib.animation import FuncAnimation, PillowWriter
-
-    frames = [initial.copy()]
-    cur = initial.copy()
-    for _ in range(steps):
-        if mode == "python":
-            cur = step_python(cur)
-        else:
-            cur = step_numpy(cur)
-        frames.append(cur.copy())
-
-    fig, ax = plt.subplots(figsize=(5, 5))
-    ax.axis("off")
-    img = ax.imshow(frames[0], cmap="binary", interpolation="nearest")
-    title = ax.set_title(f"Step 0 / {steps}")
-
-    def update(frame_idx: int):
-        img.set_data(frames[frame_idx])
-        title.set_text(f"Step {frame_idx} / {steps}")
-        return [img, title]
-
-    anim = FuncAnimation(fig, update, frames=len(frames), interval=1000 // fps, blit=True)
-    anim.save(out_path, writer=PillowWriter(fps=fps))
-    plt.close(fig)
-    print(f"Saved animation to {out_path}")
+    benchmark(args.mode, args.size, args.steps, args.workers, args.seed)
 
 
 if __name__ == "__main__":
