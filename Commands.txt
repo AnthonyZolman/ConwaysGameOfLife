@@ -1,6 +1,19 @@
-Run These
-1. python game_of_life.py --viz -N 32 -k 40 --seed 42 --delay 0.08
-2. python game_of_life.py --save-anim life_demo.gif -N 64 -k 80 --seed 42 --fps 15
-3. python game_of_life.py --save-anim life_numpy.gif --mode numpy -N 128 -k 100
-4. python game_of_life.py --save-anim life_py.gif --mode python -N 64 -k 40
-5. python game_of_life.py --check --mode numpy -N 1024 -k 100 --seed 42
+1. Pattern unit tests (--check):python game_of_life.py --check
+
+2. Terminal ASCII animation (--viz):python game_of_life.py --viz --mode numpy -N 24 -k 25 --seed 42 --delay 0.06
+
+3. Export a demo GIF (--save-anim):python game_of_life.py --save-anim demo_life.gif --mode numpy -N 64 -k 80 --seed 42 --fps 15
+
+4. Pure Python baseline benchmark (--mode python):python game_of_life.py --mode python -N 128 -k 20 --seed 42
+
+5. Vectorized NumPy comparison on the same small grid (--mode numpy):python game_of_life.py --mode numpy -N 128 -k 20 --seed 42
+
+6. Multiprocessing on a small grid (shows IPC overhead):python game_of_life.py --mode mp -N 128 -k 20 -w 4 --seed 42
+
+7. Medium-grid NumPy run (N=512):python game_of_life.py --mode numpy -N 512 -k 100 --seed 42
+
+8. Large-grid single-process NumPy baseline (N=1024):python game_of_life.py --mode numpy -N 1024 -k 100 --seed 42
+
+9. Large-grid sweet-spot multiprocessing (N=1024, w=4):python game_of_life.py --mode mp -N 1024 -k 100 -w 4 --seed 42
+
+10. Full benchmark sweep & chart generation:python run_benchmarks.py && python plot_results.py
