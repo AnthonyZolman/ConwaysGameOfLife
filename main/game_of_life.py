@@ -6,7 +6,7 @@ import numpy as np
 
 
 def checksum_grid(grid: np.ndarray) -> int:
-    """Deterministic 64-bit checksum over the 0/1 grid."""
+    # Deterministic 64-bit checksum over the 0/1 grid
     arr = np.ascontiguousarray(grid, dtype=np.uint8)
     digest = hashlib.blake2b(arr.tobytes(), digest_size=8).digest()
     return int.from_bytes(digest, byteorder="little", signed=False)
@@ -18,7 +18,7 @@ def make_seed(n: int, seed: int = 42, density: float = 0.25) -> np.ndarray:
 
 
 def verify_patterns() -> None:
-    """Check period-2 blinker and diagonal glider (1 cell every 4 steps)."""
+    # Check period-2 blinker and diagonal glider (1 cell every 4 steps)
     blinker = np.zeros((5, 5), dtype=np.uint8)
     blinker[2, 1:4] = 1
     g1 = step_numpy(blinker)
@@ -37,7 +37,7 @@ def verify_patterns() -> None:
     print("Pattern checks passed: blinker and glider verified.")
 
 
-# --- Step 1: Pure Python baseline (torus wrap-around, two buffers) ---
+# Step 1: Pure Python baseline (torus wrap-around, two buffers)
 def step_python(grid: np.ndarray) -> np.ndarray:
     rows, cols = grid.shape
     src = grid.tolist()
@@ -62,7 +62,7 @@ def step_python(grid: np.ndarray) -> np.ndarray:
     return np.array(dst, dtype=np.uint8)
 
 
-# --- Step 2: Vectorized NumPy stencil with torus padding ---
+# Step 2: Vectorized NumPy stencil with torus padding
 def step_numpy(grid: np.ndarray) -> np.ndarray:
     padded = np.pad(grid, pad_width=1, mode="wrap")
     neighbors = (
@@ -74,7 +74,7 @@ def step_numpy(grid: np.ndarray) -> np.ndarray:
     return born_or_survive.astype(np.uint8)
 
 
-# --- Step 3: Multiprocessing over row strips ---
+# Step 3: Multiprocessing over row strips
 def _worker_subgrid(args: tuple[np.ndarray, int, int]) -> tuple[int, int, np.ndarray]:
     sub_pad, r0, r1 = args
     cur = sub_pad[1:-1, 1:-1]
@@ -88,7 +88,7 @@ def _worker_subgrid(args: tuple[np.ndarray, int, int]) -> tuple[int, int, np.nda
 
 
 def run_multiprocessing(initial: np.ndarray, steps: int, workers: int) -> tuple[np.ndarray, float]:
-    """Run row-strip worker pool across steps and return (final_grid, elapsed_seconds)."""
+    # Run row-strip worker pool across steps and return (final_grid, elapsed_seconds)
     n = initial.shape[0]
     grid = initial.copy()
     edges = np.linspace(0, n, workers + 1, dtype=int)
@@ -107,7 +107,7 @@ def run_multiprocessing(initial: np.ndarray, steps: int, workers: int) -> tuple[
     return grid, elapsed
 
 
-# --- Visualization helpers (kept separate from benchmark timing) ---
+# Visualization helpers (kept separate from benchmark timing)
 def print_ascii(grid: np.ndarray, step_idx: int) -> None:
     """Print a compact ASCII frame to the terminal."""
     rows, cols = grid.shape
@@ -124,7 +124,7 @@ def save_animation(
     out_path: str = "life.gif",
     fps: int = 12,
 ) -> None:
-    """Render steps to a GIF using Matplotlib (keep out of benchmark timing)."""
+   # Render steps to a GIF using Matplotlib (keep out of benchmark timing)
     import matplotlib.pyplot as plt
     from matplotlib.animation import FuncAnimation, PillowWriter
 
